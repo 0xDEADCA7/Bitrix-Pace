@@ -312,3 +312,17 @@ impl Controller for Pacer {
         self
     }
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reset_keeps_updated_mtu() {
+        let now = Instant::now();
+        let mut c = Arc::new(Pace).build(now, 1200);
+        assert_eq!(c.window(), 32 * 1200);
+        c.on_mtu_update(1400);
+        c.on_congestion_event(now, now, true, 1200);
+        assert_eq!(c.window(), 32 * 1400);
+        assert_eq!(c.clone_box().window(), c.window());
+    }
+}
