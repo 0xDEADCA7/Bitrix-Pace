@@ -1,67 +1,67 @@
-# Bitrix Pace
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/pace-dark.svg">
+    <img alt="Bitrix Pace" src="docs/pace.svg" width="310">
+  </picture>
+</h1>
 
-**English** · [Русский](README.ru.md) · [Deutsch](README.de.md)
+<p align="center"><strong>QUIC congestion control for bulk transfers in Rust</strong></p>
 
-Bitrix Pace is a sender-side QUIC congestion controller for Rust applications using **Quinn 0.11**. It estimates how much data the path can carry from delivery rate and round-trip time (RTT).
+<p align="center"><a href="GUIDE.md">Integration guide</a> &nbsp; · &nbsp; <a href="docs/BENCHMARKS.md">Benchmarks</a> &nbsp; · &nbsp; <a href="ARCHITECTURE.md">Architecture</a> &nbsp; · &nbsp; <a href="CONTRIBUTING.md">Contributing</a></p>
 
-On a simulated 100 Mbps link with a 40 ms base RTT and 0.1% random packet loss, Pace delivered **241.0 MB in 20 seconds**. Quinn’s CUBIC delivered **37.6 MB**. The trade-off was 10.4 ms more RTT under load with Pace.
+<p align="center"><strong>English</strong> &nbsp;·&nbsp; <a href="README.ru.md">Русский</a> &nbsp;·&nbsp; <a href="README.de.md">Deutsch</a></p>
 
-![6.4× as much data in 20 seconds](docs/figures/en/01-delivery.svg)
+Pace is a drop-in congestion controller for **Quinn 0.11**. It estimates how much data to keep in flight from delivery rate and round-trip time (RTT). This helps sustain throughput on long transfers with occasional packet loss.
 
-## Enable Pace
+**Only the sender needs Pace.** The peer can keep its own controller. The QUIC wire format stays the same.
 
-Run these commands in a Quinn 0.11 project. Use a Rust toolchain that supports the 2024 edition.
+## Quick start
+
+In a Quinn 0.11 project with a Rust 2024 toolchain, add [v0.1.0](https://github.com/0xDEADCA7/Bitrix-Pace/tree/v0.1.0) directly from GitHub.
 
 ~~~sh
-git clone https://github.com/0xDEADCA7/Bitrix-Pace.git ../bitrix-pace
-cargo add --path ../bitrix-pace
+cargo add --git https://github.com/0xDEADCA7/Bitrix-Pace --tag v0.1.0
 ~~~
 
-Configure the endpoint that sends the bulk data before opening a connection. For downloads, this is usually the server.
+For a file download, configure the server before opening connections. Pass in your existing transport settings to preserve stream limits, timeouts and keepalives.
 
 ~~~rust
-use std::sync::Arc;
 use bitrix_pace::Pace;
 use quinn::{ServerConfig, TransportConfig};
+use std::sync::Arc;
 
-fn enable_pace(server: &mut ServerConfig, mut transport: TransportConfig) {
+pub fn enable_pace(server: &mut ServerConfig, mut transport: TransportConfig) {
     transport.congestion_controller_factory(Arc::new(Pace));
     server.transport_config(Arc::new(transport));
 }
 ~~~
 
-Pass the resulting configuration to Quinn. For custom transport settings and bidirectional applications, see the [integration guide](GUIDE.md).
+For uploads, apply the same transport to the client. The [integration guide](GUIDE.md) covers both directions, testing and rollback.
 
-## Why the window matters
+## When to use Pace
 
-The congestion window limits how much data can be in flight before acknowledgements arrive. At 100 Mbps and 40 ms RTT, filling the path takes about **500 kB**. A smaller window can leave the sender waiting even when bandwidth is available.
+Try Pace for backups, replication and large file transfers on paths with sporadic loss. With no random loss, both controllers nearly saturated our simulated **100 Mbps** link. At **0.1% loss** and **40 ms base RTT**, Pace delivered **96.4 Mbps** and CUBIC **15.1 Mbps**.
 
-![How Pace sustains throughput under packet loss](docs/figures/en/02-window.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/en/overview-dark.svg">
+  <img width="100%" alt="Median throughput at 0%, 0.1% and 1% random loss" src="docs/figures/en/overview.svg">
+</picture>
 
-After startup, Pace reduces its boost in response to loss when both thresholds are exceeded in one round: **2% of bytes** and **four MTUs**. It also tracks rising RTT. The brief dip near 10 seconds occurs when Pace drains the queue to refresh its baseline.
+**Latency matters too.** At 0.1% loss the median RTT under load was 50.6 ms with Pace and 40.2 ms with CUBIC. These figures come from a single-stream simulation. Measure latency and competing traffic on your own network before switching.
 
-## Where the difference appears
+[Benchmark report, methodology and raw data →](docs/BENCHMARKS.md)
 
-With no injected random loss at 40 ms RTT, both controllers reached about 96 Mbps. As random loss increased, CUBIC’s throughput fell sharply in this model.
+## How it works
 
-![How packet loss affects throughput](docs/figures/en/03-loss.svg)
+Pace starts with a window of 32 MTUs. After startup, it filters out isolated rate spikes and probes for spare capacity. About every ten seconds during active transmission it briefly reduces the window to measure the path delay with less queueing. Each connection keeps its own state.
 
-At 0.1% loss, shortening the base RTT to 5 ms narrowed the gap. Pace reached 97.6 Mbps and CUBIC 78.4 Mbps.
+[Window calculation and state transitions →](ARCHITECTURE.md)
 
-![Throughput and latency](docs/figures/en/04-latency.svg)
+## Development
 
-## Choosing a controller
+~~~sh
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+~~~
 
-**Test Pace** for large files, backups and replication over paths with sporadic loss and long round trips. **Compare CUBIC** if responsiveness under load matters more. At 40 ms base RTT and 0.1% loss, the median RTT under load was 40.2 ms with CUBIC and 50.6 ms with Pace.
-
-![When to use Pace or CUBIC](docs/figures/en/05-choice.svg)
-
-## Measurement notes
-
-The in-memory simulation used quinn-proto 0.11.19, one continuous stream, a 100 Mbps forward link, a 60 ms queue threshold and no added jitter. Random loss applied in both directions. Queue drops were possible even at 0% random loss.
-
-Figures 3 and 4 use [160 runs](docs/runs.csv). Figures 1, 2 and 5 use [40 additional runs sampled every 100 ms](docs/trace.csv). Each configuration has 20 runs of 20 seconds per controller. Values are medians. RTT uses the sender’s smoothed estimate. Test your own routes with competing traffic and short requests before deploying.
-
----
-
-[Architecture](ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md) · [GPLv3](LICENSE)
+[Contributing](CONTRIBUTING.md) · [GPLv3](LICENSE)
