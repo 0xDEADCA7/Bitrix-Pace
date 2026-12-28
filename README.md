@@ -1,4 +1,4 @@
-# bitrix-pace
+# Bitrix-Pace
 
 A QUIC congestion controller extracted from Bitrix. Implements the Quinn 0.11 ControllerFactory interface. The crate depends only on quinn-proto and the Rust standard library.
 
